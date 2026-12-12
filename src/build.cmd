@@ -24,5 +24,6 @@ for %%n in (alert new rename playing import) do call set RES=%%RES%% /resource:"
   %RES% ^
   /resource:"%OBJ%\move_sound.wav",move_sound.wav ^
   /resource:"%OBJ%\select_sound.wav",select_sound.wav ^
+  /resource:"%SRC%assets\Chalet.otf",Chalet.otf ^
   "%SRC%Program.cs" "%SRC%GdiText.cs" "%SRC%Store.cs" "%SRC%Input.cs" "%SRC%MainForm.cs" || exit /b 1
 echo OK: %OUT%

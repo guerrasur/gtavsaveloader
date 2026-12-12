@@ -12,7 +12,7 @@ namespace Saveloader
 {
     static class Program
     {
-        public const string Version = "1.2.0";
+        public const string Version = "1.2.1";
 #if UITEST
         // Test builds never meet a real launcher: own window title and own single-instance lock.
         public const string WindowTitle = "GTA V Saveloader UITEST";

@@ -15,10 +15,11 @@ namespace Saveloader
     }
 
     // GDI text: renders CFF-flavoured OpenType (Chalet.otf), which GDI+ cannot.
-    // The font file is loaded privately from the launcher's folder at run time; it is never embedded.
+    // The font is embedded in the exe (resource Chalet.otf) and loaded privately; a Chalet.otf next to the exe takes precedence.
     static class GdiText
     {
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern int AddFontResourceEx(string file, uint fl, IntPtr res);
+        [DllImport("gdi32.dll")] static extern IntPtr AddFontMemResourceEx(IntPtr font, uint size, IntPtr pdv, ref uint count);
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr CreateFont(int h, int w, int esc, int orient, int weight, uint italic, uint underline, uint strike,
             uint charset, uint outPrec, uint clipPrec, uint quality, uint pitch, string face);
@@ -38,11 +39,31 @@ namespace Saveloader
 
         public static void Init(string fontPath)
         {
-            if (File.Exists(fontPath) && AddFontResourceEx(fontPath, 0x10 /* FR_PRIVATE */, IntPtr.Zero) > 0)
+            if ((File.Exists(fontPath) && AddFontResourceEx(fontPath, 0x10 /* FR_PRIVATE */, IntPtr.Zero) > 0) || LoadEmbedded())
             {
                 face = "Chalet LondonNineteenSixty";
                 chalet = true;
             }
+        }
+
+        static bool LoadEmbedded()
+        {
+            try
+            {
+                using (var s = typeof(GdiText).Assembly.GetManifestResourceStream("Chalet.otf"))
+                {
+                    if (s == null) return false;
+                    var data = new byte[s.Length];
+                    int read = 0;
+                    while (read < data.Length) { int n = s.Read(data, read, data.Length - read); if (n <= 0) break; read += n; }
+                    // GDI copies the font; the buffer stays allocated for the life of the process anyway.
+                    IntPtr mem = Marshal.AllocCoTaskMem(read);
+                    Marshal.Copy(data, 0, mem, read);
+                    uint count = 0;
+                    return AddFontMemResourceEx(mem, (uint)read, IntPtr.Zero, ref count) != IntPtr.Zero && count > 0;
+                }
+            }
+            catch { return false; }
         }
 
         // Verify on first use that GDI really resolved the face; otherwise fall back.

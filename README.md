@@ -53,7 +53,7 @@ The launcher then shows an import screen where you can still change each save's 
 - **Cloud saves:** if you use the official Rockstar/Steam version, turn off cloud saves in the Rockstar Games Launcher. Otherwise the cloud may overwrite the saves the launcher puts in place.
 - Only GTA V **Legacy** is supported (`GTA5.exe`), not the Enhanced edition.
 - Data lives in the `data` folder next to the exe: `profiles`, `trash`, `unowned` (files found with no owner), `initial_backup_*` and `saveloader.log`.
-- Optional font: if `Chalet.otf` is next to the exe, the menu uses it. Otherwise it uses Segoe UI. The font is not included.
+- The menu uses the Chalet font, embedded in the exe. A `Chalet.otf` placed next to the exe takes precedence; if the font cannot be loaded, the menu falls back to Segoe UI.
 
 ## Building
 
@@ -105,4 +105,4 @@ En la primera ejecución, todas las partidas que ya existen van a un solo perfil
 - **Partidas en la nube:** si usás la versión oficial de Rockstar o Steam, desactivá las partidas en la nube en el Rockstar Games Launcher. Si no, la nube puede pisar las partidas que pone el lanzador.
 - Solo funciona con GTA V **Legacy** (`GTA5.exe`), no con la edición Enhanced.
 - Los datos están en la carpeta `data`, al lado del exe.
-- Fuente opcional: si ponés `Chalet.otf` al lado del exe, el menú la usa. Si no, usa Segoe UI. La fuente no viene incluida.
+- El menú usa la fuente Chalet, que viene dentro del exe. Si ponés un `Chalet.otf` al lado del exe, usa ese; si la fuente no carga, usa Segoe UI.

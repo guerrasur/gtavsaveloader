@@ -7,9 +7,10 @@ src/obj/
 /saveloader.ini
 /import.cfg
 *.log
-# fonts are not redistributable
+# fonts: only the embedded Chalet in src/assets is tracked
 *.otf
 *.ttf
+!src/assets/Chalet.otf
 # tests run against a private copy of real saves
 src/tests/
 # local extras
