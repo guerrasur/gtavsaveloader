@@ -1,0 +1,14 @@
+# build output (the exe is published in Releases)
+/GTA V Saveloader.exe
+src/obj/
+# runtime data and local settings
+/data/
+/datos/
+/saveloader.ini
+/import.cfg
+*.log
+# fonts are not redistributable
+*.otf
+*.ttf
+# tests run against a private copy of real saves
+src/tests/
