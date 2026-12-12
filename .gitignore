@@ -12,3 +12,5 @@ src/obj/
 *.ttf
 # tests run against a private copy of real saves
 src/tests/
+# local extras
+/_extras/

@@ -1,5 +1,7 @@
 # GTA V Saveloader
 
+<p align="center"><img src="docs/screen2.png" alt="GTA V Saveloader" width="380"></p>
+
 Profile launcher for **GTA V Legacy** Story Mode. Several people can share one PC and one game install, each with their own saves, game settings and Snapmatic photos. Pick a profile, press **Play**: the launcher puts that profile's saves in place, hides while you play, and stores everything back in the profile when the game closes.
 
 *[Español más abajo](#español)*
