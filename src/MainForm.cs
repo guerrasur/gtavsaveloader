@@ -24,7 +24,14 @@ namespace Saveloader
         public RectangleF[] BtnRects = new RectangleF[0];
     }
 
-    enum RK { Profile, Opt, Save, Add, Sep, Settings, SetOpt, ImpRow, ImpBtn, Lang }
+    enum RK { Profile, Opt, Save, Add, Sep, Settings, SetOpt, ImpRow, ImpBtn, Lang, Check }
+
+    // One profile in the export / import picker.
+    class XItem
+    {
+        public string Key, Name, Sub;
+        public bool On = true;
+    }
 
     // One line of the menu. The whole menu is a single vertical list that is rebuilt on every change.
     class Row
@@ -54,7 +61,7 @@ namespace Saveloader
         static readonly Color Muted = Color.FromArgb(150, 150, 150);
         static readonly Color Disabled = Color.FromArgb(105, 105, 105);
 
-        enum Mode { Loading, Language, Main, Import, Waiting }
+        enum Mode { Loading, Language, Main, Import, Waiting, Transfer }
 
         Config cfg;
         Store store;
@@ -73,6 +80,11 @@ namespace Saveloader
 
         List<ImportRow> importRows;
         List<string> importNames;
+
+        // export / import of profiles
+        bool xExport;
+        string xZip, xDir;
+        List<XItem> xItems;
 
         DateTime launchAt, lastAny, lastGta;
         bool sawGta, hiddenForGame;
@@ -607,6 +619,138 @@ namespace Saveloader
             catch (Exception ex) { Fail(Lang.T("No se pudo abrir la carpeta de datos", "Could not open the data folder"), ex); }
         }
 
+        // ---- export / import of profiles (.zip) ----
+
+        string XStartDir()
+        {
+            if (xDir != null && Directory.Exists(xDir)) return xDir;
+            return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        }
+
+        static string SavesText(int n)
+        {
+            return n + (n == 1 ? Lang.T(" partida", " save") : Lang.T(" partidas", " saves"));
+        }
+
+        string Describe(int saves, string latest, DateTime date)
+        {
+            if (saves == 0) return Lang.T("Sin partidas", "No saves");
+            string pct = Percent(latest);
+            return SavesText(saves) + "  ·  " + (pct.Length > 0 ? pct : latest) + "  ·  " + date.ToString(Lang.En ? "MM/dd/yy" : "dd/MM/yy");
+        }
+
+        void StartExport()
+        {
+            if (store.Profiles.Count == 0) { Alert(Lang.T("No hay perfiles para exportar.", "There are no profiles to export.")); return; }
+            if (store.GameRunning()) { Alert(GameOpen("exportar", "exporting")); return; }
+            try
+            {
+                // Anything the game left in its folder goes to its profile first, so the export is up to date.
+                string msg = store.Recover();
+                if (msg != null) status = msg;
+            }
+            catch (Exception ex) { Fail(Lang.T("No se pudieron guardar los datos del juego", "Could not save the game data"), ex); return; }
+            xExport = true; xZip = null;
+            xItems = store.Profiles.Select(p =>
+            {
+                var l = p.Latest;
+                return new XItem { Key = p.Id, Name = p.Name, Sub = Describe(p.Saves.Count, l != null ? l.Title : null, l != null ? l.Date : DateTime.MinValue) };
+            }).ToList();
+            EnterTransfer();
+        }
+
+        void StartImportZip()
+        {
+            string path;
+            using (var od = new OpenFileDialog
+            {
+                Title = Lang.T("Elegí la exportación a importar", "Choose the export to import"),
+                Filter = Lang.T("Exportación del Saveloader (*.zip)|*.zip", "Saveloader export (*.zip)|*.zip"),
+                InitialDirectory = XStartDir(), CheckFileExists = true
+            })
+            {
+                if (od.ShowDialog(this) != DialogResult.OK) return;
+                path = od.FileName;
+            }
+            xDir = Path.GetDirectoryName(path);
+            List<ArchiveProfile> found;
+            try { found = store.ReadArchive(path); }
+            catch (Exception ex) { Fail(Lang.T("No se pudo leer el archivo", "Could not read the file"), ex); return; }
+            if (found.Count == 0) { Alert(Lang.T("Ese archivo no tiene perfiles.", "That file has no profiles.")); return; }
+            xExport = false; xZip = path;
+            xItems = found.Select(a =>
+            {
+                string name = store.UniqueName(a.Name);
+                string sub = Describe(a.Saves, a.Latest, a.Date);
+                if (name != a.Name) sub = Lang.T("Ya existe: entra como ", "Already exists: added as ") + name + "  ·  " + sub;
+                return new XItem { Key = a.Key, Name = a.Name, Sub = sub };
+            }).ToList();
+            EnterTransfer();
+        }
+
+        void EnterTransfer()
+        {
+            mode = Mode.Transfer;
+            scrollY = 0;
+            focusKey = "X:all";
+        }
+
+        void EndTransfer()
+        {
+            mode = Mode.Main;
+            xItems = null; xZip = null;
+            scrollY = 0;
+            focusKey = "SET";
+        }
+
+        void RunTransfer()
+        {
+            var keys = xItems.Where(x => x.On).Select(x => x.Key).ToList();
+            if (keys.Count == 0) return;
+            if (xExport) DoExport(keys); else DoImport(keys);
+        }
+
+        void DoExport(List<string> keys)
+        {
+            var sel = keys.Select(k => store.Find(k)).Where(p => p != null).ToList();
+            string what = sel.Count == 1 ? new string(sel[0].Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c).ToArray())
+                                         : Lang.T("perfiles", "profiles");
+            string path;
+            using (var sd = new SaveFileDialog
+            {
+                Title = Lang.T("Guardar exportación", "Save export"),
+                Filter = "Zip (*.zip)|*.zip", DefaultExt = "zip", AddExtension = true, OverwritePrompt = true,
+                FileName = "GTA V Saveloader - " + what + " " + DateTime.Now.ToString("yyyy-MM-dd") + ".zip",
+                InitialDirectory = XStartDir()
+            })
+            {
+                if (sd.ShowDialog(this) != DialogResult.OK) return;
+                path = sd.FileName;
+            }
+            xDir = Path.GetDirectoryName(path);
+            Cursor = Cursors.WaitCursor;
+            try { store.ExportProfiles(sel, path); }
+            catch (Exception ex) { Fail(Lang.T("No se pudo exportar", "Could not export"), ex); return; }
+            finally { Cursor = Cursors.Default; }
+            EndTransfer();
+            status = (sel.Count == 1 ? Lang.T("Perfil " + sel[0].Name + " exportado a ", "Profile " + sel[0].Name + " exported to ")
+                                     : Lang.T(sel.Count + " perfiles exportados a ", sel.Count + " profiles exported to ")) + Path.GetFileName(path);
+        }
+
+        void DoImport(List<string> keys)
+        {
+            List<Profile> added;
+            Cursor = Cursors.WaitCursor;
+            try { added = store.ImportArchive(xZip, keys); }
+            catch (Exception ex) { Fail(Lang.T("No se pudo importar (no se cambió ningún perfil existente)", "Could not import (no existing profile was changed)"), ex); return; }
+            finally { Cursor = Cursors.Default; }
+            EndTransfer();
+            if (added.Count > 0) focusKey = "P:" + added[0].Id;
+            expanded = null; savesAll = false; settingsOpen = false;
+            status = (added.Count == 1 ? Lang.T("Perfil importado: ", "Profile imported: ") : Lang.T("Perfiles importados: ", "Profiles imported: ")) +
+                     string.Join(", ", added.Select(p => p.Name + " (" + SavesText(p.Saves.Count) + ")")) + ".";
+        }
+
         // ---- dialogs ----
 
         void Fail(string what, Exception ex)
@@ -685,6 +829,17 @@ namespace Saveloader
                 list.Add(new Row { Kind = RK.ImpBtn, Key = "B:imp", Text = Lang.T("Importar", "Import") });
                 list.Add(new Row { Kind = RK.ImpBtn, Key = "B:exit", Text = Lang.T("Salir", "Exit") });
             }
+            else if (mode == Mode.Transfer && xItems != null)
+            {
+                int on = xItems.Count(x => x.On);
+                list.Add(new Row { Kind = RK.Check, Key = "X:all", Text = Lang.T("Todos los perfiles", "All profiles"), Marked = on == xItems.Count });
+                for (int i = 0; i < xItems.Count; i++)
+                    list.Add(new Row { Kind = RK.Check, Key = "X:" + i, Imp = i, Text = xItems[i].Name, Sub = xItems[i].Sub, Marked = xItems[i].On });
+                list.Add(new Row { Kind = RK.Sep, Key = "SEP" });
+                string verb = xExport ? Lang.T("Exportar", "Export") : Lang.T("Importar", "Import");
+                list.Add(new Row { Kind = RK.ImpBtn, Key = "B:xgo", Text = verb + " (" + on + ")", Enabled = on > 0 });
+                list.Add(new Row { Kind = RK.ImpBtn, Key = "B:xno", Text = Lang.T("Cancelar", "Cancel") });
+            }
             else if (store != null && (mode == Mode.Main || mode == Mode.Waiting))
             {
                 if (expanded != null && store.Find(expanded) == null) { expanded = null; savesAll = false; }
@@ -718,6 +873,8 @@ namespace Saveloader
                     list.Add(new Row { Kind = RK.SetOpt, Key = "C:exe", Text = Lang.T("Iniciar con", "Start with"), Right = cfg.LaunchExe });
                     list.Add(new Row { Kind = RK.SetOpt, Key = "C:dir", Text = Lang.T("Carpeta del juego", "Game folder"), Right = Path.GetFileName(cfg.GameDir.TrimEnd('\\')) });
                     list.Add(new Row { Kind = RK.SetOpt, Key = "C:saves", Text = Lang.T("Carpeta de partidas", "Saves folder"), Right = Path.GetFileName(cfg.SavesDir.TrimEnd('\\')) });
+                    list.Add(new Row { Kind = RK.SetOpt, Key = "C:export", Text = Lang.T("Exportar perfiles", "Export profiles"), Right = ".zip" });
+                    list.Add(new Row { Kind = RK.SetOpt, Key = "C:import", Text = Lang.T("Importar perfiles", "Import profiles"), Right = ".zip" });
                     list.Add(new Row { Kind = RK.SetOpt, Key = "C:data", Text = Lang.T("Abrir carpeta de datos", "Open data folder") });
                 }
             }
@@ -725,7 +882,7 @@ namespace Saveloader
             float y = mode == Mode.Language ? ListTop + 40 : ListTop;
             foreach (var r in list)
             {
-                r.H = r.Kind == RK.Sep ? 17 : r.Kind == RK.Save || r.Kind == RK.ImpRow ? 46 : r.Kind == RK.Opt || r.Kind == RK.SetOpt ? 36 : ItemH;
+                r.H = r.Kind == RK.Sep ? 17 : r.Kind == RK.Save || r.Kind == RK.ImpRow || (r.Kind == RK.Check && r.Sub != null) ? 46 : r.Kind == RK.Opt || r.Kind == RK.SetOpt ? 36 : ItemH;
                 r.Y = y;
                 y += r.H + (r.Kind == RK.Sep ? 0 : Gap);
             }
@@ -790,10 +947,21 @@ namespace Saveloader
                     else if (r.Key == "C:exe") ToggleLaunchExe();
                     else if (r.Key == "C:dir") ChangeGameDir();
                     else if (r.Key == "C:saves") ChangeSavesDir();
+                    else if (r.Key == "C:export") StartExport();
+                    else if (r.Key == "C:import") StartImportZip();
                     else if (r.Key == "C:data") OpenDataDir();
                     break;
+                case RK.Check:
+                    if (r.Imp < 0) { bool all = !r.Marked; foreach (var x in xItems) x.On = all; }
+                    else xItems[r.Imp].On = !xItems[r.Imp].On;
+                    break;
                 case RK.ImpRow: importRows[r.Imp].Owner = (importRows[r.Imp].Owner + 1) % importNames.Count; break;
-                case RK.ImpBtn: if (r.Key == "B:imp") ConfirmImport(); else Close(); break;
+                case RK.ImpBtn:
+                    if (r.Key == "B:imp") ConfirmImport();
+                    else if (r.Key == "B:exit") Close();
+                    else if (r.Key == "B:xgo") RunTransfer();
+                    else if (r.Key == "B:xno") EndTransfer();
+                    break;
                 case RK.Lang: ChooseLanguage(r.Key == "L:en"); break;
             }
             Rebuild();
@@ -871,8 +1039,11 @@ namespace Saveloader
                 case PadKey.Up: MoveFocus(-1); break;
                 case PadKey.Down: MoveFocus(1); break;
                 case PadKey.Accept: ActivateRow(r); break;
-                case PadKey.Back: Back(); break;
-                case PadKey.Left: Back(); break;
+                case PadKey.Back:
+                    if (mode == Mode.Transfer) { sfx.Move(); EndTransfer(); Rebuild(); EnsureVisible(); }
+                    else Back();
+                    break;
+                case PadKey.Left: if (mode != Mode.Transfer) Back(); break;
                 case PadKey.Right:
                     if (r != null && (r.Kind == RK.Profile || r.Kind == RK.Settings) && !r.Expanded) ActivateRow(r);
                     else if (r != null && r.Key == "O:pick" && !savesAll && r.P.Saves.Count > Preview) ActivateRow(r);
@@ -1061,6 +1232,10 @@ namespace Saveloader
                 g.DrawImage(imgTitle, new RectangleF(X0, 60, w, h));
             }
             Txt(g, "v" + Program.Version, fTiny, Muted, new RectangleF(X0, 124, X1 - X0, 18), StringAlignment.Center);
+            if (mode == Mode.Transfer)
+                Txt(g, xExport ? Lang.T("Exportar: elegí qué perfiles van al .zip", "Export: choose the profiles for the .zip")
+                               : Lang.T("Importar: elegí qué perfiles agregar", "Import: choose the profiles to add"),
+                    fTiny, Color.White, new RectangleF(X0, 148, X1 - X0, 20), StringAlignment.Center);
             if (mode == Mode.Import)
                 Txt(g, Lang.T("Importación inicial: tocá cada partida para elegir su perfil", "First import: click each save to choose its profile"), fTiny, Color.White, new RectangleF(X0, 148, X1 - X0, 20), StringAlignment.Center);
             if (mode == Mode.Language && imgLanguage != null)
@@ -1092,7 +1267,8 @@ namespace Saveloader
                         bool white = focus || r.Expanded;
                         Fill(g, white ? Color.White : PanelDark, rc);
                         if (r.Expanded) Fill(g, Green, new RectangleF(rc.X, rc.Y, 5, rc.Height));
-                        Txt(g, r.Text, fItem, white ? Color.Black : Color.White, new RectangleF(rc.X + 14, rc.Y, rc.Width - 28, rc.Height), StringAlignment.Near);
+                        Color tc = !r.Enabled ? Disabled : white ? Color.Black : Color.White;
+                        Txt(g, r.Text, fItem, tc, new RectangleF(rc.X + 14, rc.Y, rc.Width - 28, rc.Height), StringAlignment.Near);
                         if (r.Kind == RK.Profile && !r.Expanded && r.P.Latest != null)
                             Txt(g, Percent(r.P.Latest.Title), fSmall, white ? Color.FromArgb(80, 80, 80) : Muted, new RectangleF(rc.X + 14, rc.Y, rc.Width - 28, rc.Height), StringAlignment.Far);
                         break;
@@ -1107,6 +1283,25 @@ namespace Saveloader
                         Fill(g, fg, new RectangleF(cx - 6, cy - 1, 12, 2));
                         Fill(g, fg, new RectangleF(cx - 1, cy - 6, 2, 12));
                         Txt(g, r.Text, fItem, fg, new RectangleF(rc.X + 38, rc.Y, rc.Width - 52, rc.Height), StringAlignment.Near);
+                        break;
+                    }
+
+                    case RK.Check:
+                    {
+                        Fill(g, focus ? Color.White : PanelDark, rc);
+                        Color fg = focus ? Color.Black : Color.White;
+                        // Check box on the right: outline, filled green when selected.
+                        float bs = 18, bx = rc.Right - 14 - bs, by = rc.Y + (rc.Height - bs) / 2;
+                        using (var pen = new Pen(fg, 1.5f)) g.DrawRectangle(pen, bx, by, bs, bs);
+                        if (r.Marked) Fill(g, Green, new RectangleF(bx + 4, by + 4, bs - 8, bs - 8));
+                        float tw = rc.Width - 28 - bs - 10;
+                        if (r.Sub == null)
+                            Txt(g, r.Text, fItemBold, fg, new RectangleF(rc.X + 14, rc.Y, tw, rc.Height), StringAlignment.Near);
+                        else
+                        {
+                            Txt(g, r.Text, fItem, fg, new RectangleF(rc.X + 14, rc.Y + 4, tw, 22), StringAlignment.Near);
+                            Txt(g, r.Sub, fTiny, focus ? Color.FromArgb(80, 80, 80) : Muted, new RectangleF(rc.X + 14, rc.Y + 24, tw, 18), StringAlignment.Near);
+                        }
                         break;
                     }
 

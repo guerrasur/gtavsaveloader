@@ -12,7 +12,7 @@ namespace Saveloader
 {
     static class Program
     {
-        public const string Version = "1.2.1";
+        public const string Version = "1.3.0";
 #if UITEST
         // Test builds never meet a real launcher: own window title and own single-instance lock.
         public const string WindowTitle = "GTA V Saveloader UITEST";
@@ -112,9 +112,14 @@ namespace Saveloader
 
         public static Dictionary<string, string> ReadIni(string path)
         {
+            if (!File.Exists(path)) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            return ParseIni(File.ReadAllLines(path));
+        }
+
+        public static Dictionary<string, string> ParseIni(IEnumerable<string> lines)
+        {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (!File.Exists(path)) return d;
-            foreach (var raw in File.ReadAllLines(path))
+            foreach (var raw in lines)
             {
                 string l = raw.Trim();
                 if (l.Length == 0 || l[0] == ';' || l[0] == '#' || l[0] == '[') continue;
@@ -438,9 +443,18 @@ namespace Saveloader
         {
             try
             {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) return ReadTitle(fs);
+            }
+            catch { return Lang.T("Partida", "Save"); }
+        }
+
+        public static string ReadTitle(Stream s)
+        {
+            try
+            {
                 byte[] b = new byte[0x204];
-                int n;
-                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) n = fs.Read(b, 0, b.Length);
+                int n = 0, r;
+                while (n < b.Length && (r = s.Read(b, n, b.Length - n)) > 0) n += r;
                 var sb = new StringBuilder();
                 for (int i = 4; i + 1 < n; i += 2)
                 {

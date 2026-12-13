@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -167,19 +168,22 @@ namespace Saveloader
             Profiles.Clear();
             if (!Directory.Exists(ProfilesDir)) return;
             foreach (var dir in Directory.GetDirectories(ProfilesDir))
-            {
-                var meta = Config.ReadIni(Path.Combine(dir, "profile.txt"));
-                var p = new Profile { Id = Path.GetFileName(dir), Dir = dir };
-                string v;
-                p.Name = meta.TryGetValue("name", out v) || meta.TryGetValue("nombre", out v) ? v : p.Id;
-                p.Order = meta.TryGetValue("order", out v) || meta.TryGetValue("orden", out v) ? ParseInt(v, 0) : 0;
-                p.Chosen = meta.TryGetValue("chosen", out v) || meta.TryGetValue("elegida", out v) ? v : "";
-                if (Directory.Exists(p.SavesDir))
-                    foreach (var sav in Directory.GetFiles(p.SavesDir, "*.sav"))
-                        p.Saves.Add(LoadEntry(sav));
-                Profiles.Add(p);
-            }
+                Profiles.Add(LoadProfile(dir));
             Profiles = Profiles.OrderBy(p => p.Order).ThenBy(p => p.Name).ToList();
+        }
+
+        Profile LoadProfile(string dir)
+        {
+            var meta = Config.ReadIni(Path.Combine(dir, "profile.txt"));
+            var p = new Profile { Id = Path.GetFileName(dir), Dir = dir };
+            string v;
+            p.Name = meta.TryGetValue("name", out v) || meta.TryGetValue("nombre", out v) ? v : p.Id;
+            p.Order = meta.TryGetValue("order", out v) || meta.TryGetValue("orden", out v) ? ParseInt(v, 0) : 0;
+            p.Chosen = meta.TryGetValue("chosen", out v) || meta.TryGetValue("elegida", out v) ? v : "";
+            if (Directory.Exists(p.SavesDir))
+                foreach (var sav in Directory.GetFiles(p.SavesDir, "*.sav"))
+                    p.Saves.Add(LoadEntry(sav));
+            return p;
         }
 
         static int ParseInt(string s, int def) { int v; return int.TryParse(s, out v) ? v : def; }
@@ -213,10 +217,24 @@ namespace Saveloader
             return Profiles.Any(p => p != except && string.Equals(p.Name, name, StringComparison.CurrentCultureIgnoreCase));
         }
 
-        public Profile CreateProfile(string name)
+        // "Lucio" -> "Lucio (2)" when a profile already has that name.
+        public string UniqueName(string name)
+        {
+            string n = name;
+            for (int i = 2; NameTaken(n, null); i++) n = name + " (" + i + ")";
+            return n;
+        }
+
+        string NewProfileId()
         {
             string id = "p" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
             while (Directory.Exists(Path.Combine(ProfilesDir, id))) id += "x";
+            return id;
+        }
+
+        public Profile CreateProfile(string name)
+        {
+            string id = NewProfileId();
             var p = new Profile { Id = id, Name = name, Dir = Path.Combine(ProfilesDir, id) };
             p.Order = Profiles.Count == 0 ? 0 : Profiles.Max(x => x.Order) + 1;
             Directory.CreateDirectory(p.SavesDir);
@@ -694,5 +712,196 @@ namespace Saveloader
             Log.W("import finished; game folder -> " + filesOwner.Name);
             return filesOwner;
         }
+
+        // ---------------- export / import of profiles (.zip) ----------------
+        // Layout: saveloader-export.txt (manifest with exact file times) + profiles/<id>/{profile.txt, saves/*, files/game/*, files/p4/*}.
+        // History is left out: it only holds older copies.
+
+        public const string ManifestName = "saveloader-export.txt";
+        static readonly Regex EntryRx = new Regex(@"^profiles/([A-Za-z0-9_]+)/(profile\.txt|saves/[A-Za-z0-9_]+\.(?:sav|bak|txt)|files/(game|p4)/([^/\\:*?""<>|]+))$", RegexOptions.IgnoreCase);
+
+        public void ExportProfiles(List<Profile> list, string zipPath)
+        {
+            string tmp = zipPath + Util.TmpSuffix;
+            if (File.Exists(tmp)) File.Delete(tmp);
+            var man = new StringBuilder();
+            man.Append("saveloader-export=1\r\nversion=").Append(Program.Version)
+               .Append("\r\ndate=").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append("\r\nprofiles=").Append(list.Count).Append("\r\n");
+            try
+            {
+                using (var fs = new FileStream(tmp, FileMode.CreateNew))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+                {
+                    foreach (var p in list)
+                    {
+                        string root = "profiles/" + p.Id + "/";
+                        AddEntry(zip, Path.Combine(p.Dir, "profile.txt"), root + "profile.txt", man);
+                        if (Directory.Exists(p.SavesDir))
+                            foreach (var f in Directory.GetFiles(p.SavesDir))
+                            {
+                                string ext = Path.GetExtension(f).ToLowerInvariant();
+                                if (ext == ".sav" || ext == ".bak" || ext == ".txt") AddEntry(zip, f, root + "saves/" + Path.GetFileName(f), man);
+                            }
+                        foreach (var set in Sets)
+                        {
+                            string dir = p.FilesDir(set);
+                            if (!Directory.Exists(dir)) continue;
+                            foreach (var f in Directory.GetFiles(dir))
+                                if (SetMatch(set, Path.GetFileName(f))) AddEntry(zip, f, root + "files/" + set + "/" + Path.GetFileName(f), man);
+                        }
+                    }
+                    var me = zip.CreateEntry(ManifestName);
+                    using (var w = new StreamWriter(me.Open(), new UTF8Encoding(false))) w.Write(man.ToString());
+                }
+                if (File.Exists(zipPath)) { File.SetAttributes(zipPath, FileAttributes.Normal); File.Delete(zipPath); }
+                File.Move(tmp, zipPath);
+            }
+            catch { try { File.Delete(tmp); } catch { } throw; }
+            Log.W("exported " + list.Count + " profile(s) -> " + zipPath + ": " + string.Join(", ", list.Select(p => p.Name)));
+        }
+
+        static void AddEntry(ZipArchive zip, string src, string name, StringBuilder man)
+        {
+            if (!File.Exists(src)) return;
+            var e = zip.CreateEntry(name, CompressionLevel.Optimal);
+            DateTime t = File.GetLastWriteTime(src);
+            if (t.Year >= 1980 && t.Year <= 2107) e.LastWriteTime = t;
+            using (var o = e.Open())
+            using (var f = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) f.CopyTo(o);
+            man.Append("T\t").Append(name).Append('\t').Append(File.GetLastWriteTimeUtc(src).Ticks).Append("\r\n");
+        }
+
+        static ZipArchive OpenArchive(string zipPath, out Dictionary<string, DateTime> times)
+        {
+            var zip = new ZipArchive(new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read), ZipArchiveMode.Read);
+            var me = zip.GetEntry(ManifestName);
+            if (me == null)
+            {
+                zip.Dispose();
+                throw new InvalidDataException(Lang.T("El archivo no es una exportación del GTA V Saveloader.", "The file is not a GTA V Saveloader export."));
+            }
+            times = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            using (var r = new StreamReader(me.Open(), Encoding.UTF8))
+            {
+                string l;
+                while ((l = r.ReadLine()) != null)
+                {
+                    var p = l.Split('\t');
+                    long ticks;
+                    if (p.Length == 3 && p[0] == "T" && long.TryParse(p[2], out ticks)) times[p[1]] = new DateTime(ticks, DateTimeKind.Utc);
+                }
+            }
+            return zip;
+        }
+
+        static string EntryName(ZipArchiveEntry e) { return e.FullName.Replace('\\', '/'); }
+
+        static DateTime EntryTimeUtc(ZipArchiveEntry e, Dictionary<string, DateTime> times)
+        {
+            DateTime t;
+            return times.TryGetValue(EntryName(e), out t) ? t : e.LastWriteTime.UtcDateTime;
+        }
+
+        // What an export holds, without touching anything.
+        public List<ArchiveProfile> ReadArchive(string zipPath)
+        {
+            Dictionary<string, DateTime> times;
+            var res = new Dictionary<string, ArchiveProfile>();
+            using (var zip = OpenArchive(zipPath, out times))
+            {
+                foreach (var e in zip.Entries)
+                {
+                    var m = EntryRx.Match(EntryName(e));
+                    if (!m.Success) continue;
+                    string key = m.Groups[1].Value, rest = m.Groups[2].Value;
+                    ArchiveProfile ap;
+                    if (!res.TryGetValue(key, out ap)) res[key] = ap = new ArchiveProfile { Key = key, Name = key };
+                    if (rest.Equals("profile.txt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ap.HasMeta = true;
+                        var meta = Config.ParseIni(ReadLines(e));
+                        string v;
+                        if (meta.TryGetValue("name", out v) || meta.TryGetValue("nombre", out v)) ap.Name = v;
+                        if (meta.TryGetValue("order", out v) || meta.TryGetValue("orden", out v)) ap.Order = ParseInt(v, 0);
+                    }
+                    else if (rest.EndsWith(".sav", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ap.Saves++;
+                        DateTime t = EntryTimeUtc(e, times).ToLocalTime();
+                        if (ap.Latest == null || t > ap.Date)
+                        {
+                            ap.Date = t;
+                            using (var s = e.Open()) ap.Latest = Util.ReadTitle(s);
+                        }
+                    }
+                }
+            }
+            return res.Values.Where(a => a.HasMeta).OrderBy(a => a.Order).ThenBy(a => a.Name).ToList();
+        }
+
+        static List<string> ReadLines(ZipArchiveEntry e)
+        {
+            var lines = new List<string>();
+            using (var r = new StreamReader(e.Open(), Encoding.UTF8))
+            {
+                string l;
+                while ((l = r.ReadLine()) != null) lines.Add(l);
+            }
+            return lines;
+        }
+
+        // Adds the chosen profiles of an export as new profiles: existing ones are never overwritten.
+        public List<Profile> ImportArchive(string zipPath, List<string> keys)
+        {
+            var added = new List<Profile>();
+            var archive = ReadArchive(zipPath).Where(a => keys.Contains(a.Key)).ToList();
+            string work = Path.Combine(Cfg.DataDir, "import_tmp");
+            if (Directory.Exists(work)) Directory.Delete(work, true);
+            Dictionary<string, DateTime> times;
+            using (var zip = OpenArchive(zipPath, out times))
+            {
+                foreach (var ap in archive)
+                {
+                    string id = NewProfileId();
+                    string dir = Path.Combine(work, id);
+                    string rootFull = Path.GetFullPath(dir) + "\\";
+                    string prefix = "profiles/" + ap.Key + "/";
+                    foreach (var e in zip.Entries)
+                    {
+                        string n = EntryName(e);
+                        var m = EntryRx.Match(n);
+                        if (!m.Success || m.Groups[1].Value != ap.Key) continue;
+                        if (m.Groups[3].Success && !SetMatch(m.Groups[3].Value.ToLowerInvariant(), m.Groups[4].Value)) continue;
+                        string dst = Path.GetFullPath(Path.Combine(dir, n.Substring(prefix.Length).Replace('/', '\\')));
+                        if (!dst.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue; // never write outside the profile
+                        Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                        using (var i = e.Open())
+                        using (var o = new FileStream(dst, FileMode.Create)) i.CopyTo(o);
+                        File.SetLastWriteTimeUtc(dst, EntryTimeUtc(e, times));
+                    }
+                    string name = UniqueName(ap.Name);
+                    int order = Profiles.Count == 0 ? 0 : Profiles.Max(x => x.Order) + 1;
+                    Util.WriteAtomic(Path.Combine(dir, "profile.txt"), "name=" + name + "\r\norder=" + order + "\r\nchosen=\r\n");
+                    Directory.CreateDirectory(Path.Combine(dir, "saves"));
+                    string final = Path.Combine(ProfilesDir, id);
+                    Directory.CreateDirectory(ProfilesDir);
+                    Directory.Move(dir, final);
+                    var p = LoadProfile(final);
+                    Profiles.Add(p);
+                    added.Add(p);
+                    Log.W("imported profile " + ap.Name + " as " + name + " (" + id + ", " + p.Saves.Count + " saves) from " + zipPath);
+                }
+            }
+            try { Directory.Delete(work, true); } catch { }
+            return added;
+        }
+    }
+
+    class ArchiveProfile
+    {
+        public string Key, Name, Latest;
+        public int Saves, Order;
+        public DateTime Date;
+        public bool HasMeta;
     }
 }

@@ -33,6 +33,10 @@ Get `GTA V Saveloader.exe` from [Releases](../../releases) and put it in any fol
 
 From **Settings** in the menu: language, sounds, start the game with `PlayGTAV.exe` or `GTA5.exe`, game folder, saves folder, and a shortcut to the data folder. Everything is stored in `saveloader.ini` next to the exe.
 
+### Export and import profiles
+
+**Settings → Export profiles** saves all profiles, or only the ones you tick, to a `.zip`: their saves, game settings, Snapmatic photos and Persistence4 cars (history copies are left out). **Settings → Import profiles** opens such a `.zip` and lets you pick which profiles to add. Importing never overwrites anything: every profile comes in as a new one, renamed to "Name (2)" if the name is already taken. Use it to back up your profiles, move them to another PC, or share one with a friend.
+
 ## Splitting existing saves among several profiles
 
 On the first run, every existing save goes to one profile. To split them, before the first run create `import.cfg` next to the exe:
@@ -95,6 +99,10 @@ Bajá `GTA V Saveloader.exe` de [Releases](../../releases) y ponelo en cualquier
 ### Ajustes
 
 En **Ajustes** podés cambiar el idioma, los sonidos, si el juego se abre con `PlayGTAV.exe` o con `GTA5.exe`, la carpeta del juego y la de partidas. También hay un acceso a la carpeta de datos. Todo se guarda en `saveloader.ini`, al lado del exe.
+
+#### Exportar e importar perfiles
+
+**Ajustes → Exportar perfiles** guarda todos los perfiles, o solo los que marques, en un `.zip`: sus partidas, la configuración del juego, las fotos de Snapmatic y los autos de Persistence4 (el historial no se incluye). **Ajustes → Importar perfiles** abre ese `.zip` y te deja elegir qué perfiles agregar. Importar nunca pisa nada: cada perfil entra como uno nuevo, y si el nombre ya existe se renombra a "Nombre (2)". Sirve para hacer copias de seguridad, pasar tus perfiles a otra PC o compartir uno con un amigo.
 
 ### Repartir partidas existentes entre varios perfiles
 

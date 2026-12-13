@@ -20,7 +20,7 @@ set RES=/resource:"%SRC%assets\title.png",title.png /resource:"%SRC%assets\langu
 for %%n in (alert new rename playing import) do call set RES=%%RES%% /resource:"%SRC%assets\%%n_es.png",%%n_es.png /resource:"%SRC%assets\%%n_en.png",%%n_en.png
 
 "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /out:"%OUT%" /win32icon:"%OBJ%\icon.ico" %DEFINES% ^
-  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
+  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll ^
   %RES% ^
   /resource:"%OBJ%\move_sound.wav",move_sound.wav ^
   /resource:"%OBJ%\select_sound.wav",select_sound.wav ^
